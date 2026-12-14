@@ -889,11 +889,8 @@ final class E9FieldSync {
 
     private static Layout loadInheritedLayout(Connection db, NodeConfig node, User user, String type,
             boolean includeCanvas) throws SQLException {
-        String filter = "2".equals(type) ? E9Snapshot.SHARED_MOBILE_LAYOUT
-                : E9Snapshot.SHARED_LAYOUT + " and type=0 order by id desc";
         String columns = "id,nodeid,layoutname,type,viewtype,isactive,datajson" + (includeCanvas ? ",pluginjson" : "");
-        List<JsonObject> rows = query(db, "select " + columns + " from "
-                + LAYOUT + filter, FormTemplateManager.getFORMVIRTUALNODEID(), node.form, node.bill);
+        List<JsonObject> rows = E9Snapshot.sharedLayout(db, E9Database.detect(db), columns, node.form, node.bill, type);
         if (rows.isEmpty()) return null;
         Layout inherited = new Layout(node, rows.get(0), user);
         inherited.displayKey = inherited.key;
@@ -1284,7 +1281,7 @@ final class E9FieldSync {
             if ("workflow_nodebase".equals(table)) {
                 rows = query(db, "select * from workflow_nodebase where id=?", node.id);
             } else if ("workflow_nodeformgroup".equals(table) || "workflow_margin".equals(table)) {
-                rows = query(db, "select * from " + table + " where nodeid=?", node.id);
+                rows = query(db, "select * from " + E9Database.detect(db).table(table) + " where nodeid=?", node.id);
             } else {
                 rows = query(db, "select * from " + table + " where workflowid=? and nodeid=?", node.version, node.id);
             }
@@ -1295,7 +1292,8 @@ final class E9FieldSync {
         private String nodeLineage(String id) throws SQLException {
             if (!id.matches("[1-9]\\d*")) return "";
             if (source.version == target.version) return id;
-            JsonObject relation = unique(query(db, "select distinct parentnodeid from workflow_versionnoderelation where nodeid=?", id), row -> true);
+            String table = E9Database.detect(db).table("workflow_versionnoderelation");
+            JsonObject relation = unique(query(db, "select distinct parentnodeid from " + table + " where nodeid=?", id), row -> true);
             String parent = relation == null ? "" : value(relation, "parentnodeid");
             return parent.matches("[1-9]\\d*") ? parent : id;
         }
@@ -1949,25 +1947,28 @@ final class E9FieldSync {
         return selected;
     }
 
-    private static String writableColumn(String column) {
-        // SQL Server 将这些 workflow_margin 列名识别为关键字。
-        return Arrays.asList("top", "left", "right").contains(column) ? "[" + column + "]" : column;
+    private static String writableColumn(E9Database database, String column) {
+        return Arrays.asList("top", "left", "right").contains(column) ? database.quoteMarginColumn(column) : column;
     }
 
     private static String insertRow(Connection db, String table, JsonObject row, boolean returnId) throws SQLException {
+        E9Database database = E9Database.detect(db);
         List<String> columns = new ArrayList<>();
         List<Object> values = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : row.entrySet()) {
-            columns.add(writableColumn(entry.getKey()));
+            columns.add(writableColumn(database, entry.getKey()));
             values.add(entry.getValue().isJsonNull() ? null : entry.getValue().getAsString());
         }
-        String sql = "insert into " + table + " (" + String.join(",", columns) + ") values ("
+        String sql = "insert into " + database.table(table) + " (" + String.join(",", columns) + ") values ("
                 + String.join(",", Collections.nCopies(columns.size(), "?")) + ")";
         if (!returnId) {
             requireCount(1, execute(db, sql, values.toArray()));
             return "";
         }
-        try (PreparedStatement statement = db.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        // Oracle 的布局 ID 由 E9 触发器生成，需要显式请求 ID 列。
+        try (PreparedStatement statement = database == E9Database.ORACLE
+                ? db.prepareStatement(sql, new String[]{"ID"})
+                : db.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             bind(statement, values.toArray());
             requireCount(1, statement.executeUpdate());
             try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -1978,15 +1979,17 @@ final class E9FieldSync {
     }
 
     private static void update(Connection db, String table, JsonObject changes, String where, Object... parameters) throws SQLException {
+        if (changes.size() == 0) return;
+        E9Database database = E9Database.detect(db);
         List<String> columns = new ArrayList<>();
         List<Object> values = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : changes.entrySet()) {
-            columns.add(writableColumn(entry.getKey()) + "=?");
+            columns.add(writableColumn(database, entry.getKey()) + "=?");
             values.add(entry.getValue().isJsonNull() ? null : entry.getValue().getAsString());
         }
-        if (columns.isEmpty()) return;
         Collections.addAll(values, parameters);
-        requireCount(1, execute(db, "update " + table + " set " + String.join(",", columns) + " where " + where, values.toArray()));
+        requireCount(1, execute(db, "update " + database.table(table) + " set "
+                + String.join(",", columns) + " where " + where, values.toArray()));
     }
 
     static final class StaleConfiguration extends RuntimeException {

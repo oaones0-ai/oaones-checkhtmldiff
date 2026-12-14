@@ -38,8 +38,8 @@ final class E9Snapshot {
     };
     private static final String FIELD_LAYOUT_COLUMNS =
             "id,nodeid,formid,isbill,type,viewtype,isactive,layoutname,datajson,syspath,version";
-    static final String SHARED_LAYOUT = " where nodeid=? and formid=? and isbill=? and isactive=1";
-    static final String SHARED_MOBILE_LAYOUT = SHARED_LAYOUT + " and type=2 order by id desc";
+    private static final String SHARED_LAYOUT =
+            " where nodeid=? and formid=? and isbill=? and isactive=1 and type=? order by id desc";
     static final String SHARED_MOBILE_FORMULAS =
             " where nodeid=? and formid=? and isbill=? and layoutid=? and layouttype=2";
 
@@ -134,12 +134,13 @@ final class E9Snapshot {
         Set<String> selected = new HashSet<>();
         for (int nodeId : nodeIds) selected.add(Integer.toString(nodeId));
         String form = value(base, "formid");
-        rows.put("workflow_versionnoderelation", query("select nodeid,parentnodeid from workflow_versionNodeRelation "
-                + "where nodeid in (" + FLOW_NODES + ")", id));
+        E9Database database = E9Database.from(new RecordSet().getDBType());
+        rows.put("workflow_versionnoderelation", query("select nodeid,parentnodeid from "
+                + database.table("workflow_versionnoderelation") + " where nodeid in (" + FLOW_NODES + ")", id));
         if ("1".equals(value(base, "isbill"))) {
             rows.put("workflow_billfield", query("select * from workflow_billfield where billid=? order by id", form));
-            if (!fieldsOnly) rows.put("workflow_selectitem", query("select * from workflow_selectitem where fieldid in "
-                    + "(select id from workflow_billfield where billid=?) order by id", form));
+            if (!fieldsOnly) rows.put("workflow_selectitem", query("select * from " + database.table("workflow_selectitem")
+                    + " where fieldid in (select id from workflow_billfield where billid=?) order by id", form));
         } else {
             rows.put("workflow_formdict", query("select * from workflow_formdict where id in "
                     + "(select fieldid from workflow_formfield where formid=? and (isdetail is null or isdetail<>'1')) order by id", form));
@@ -149,7 +150,7 @@ final class E9Snapshot {
             rows.put("workflow_fieldlable", query("select fieldid,fieldlable,langurageid,isdefault from workflow_fieldlable "
                     + "where formid=? and (langurageid=? or isdefault='1') order by fieldid,langurageid", form, SIMPLIFIED_CHINESE));
         }
-        if (!fieldsOnly) readOtherTables(rows, id);
+        if (!fieldsOnly) readOtherTables(rows, database, id);
         Map<String, List<JsonObject>> shared = new HashMap<>();
         for (String key : Arrays.asList("shared0", "shared2", "sharedFormulas", "formScope")) {
             if (rows.containsKey(key)) shared.put(key, rows.remove(key));
@@ -164,6 +165,7 @@ final class E9Snapshot {
 
     static Map<String, List<JsonObject>> nodeTables(Connection db, int id, boolean fieldsOnly,
                                                      int... nodeIds) throws SQLException {
+        E9Database database = E9Database.detect(db);
         String nodes = fieldsOnly ? FLOW_NODES : NODES;
         Set<String> selected = new HashSet<>();
         List<Object> params = new ArrayList<>();
@@ -191,7 +193,7 @@ final class E9Snapshot {
             String columns = "*";
             if (fieldsOnly && table.equals("workflow_nodehtmllayout")) columns = FIELD_LAYOUT_COLUMNS + ",pluginjson";
             if (fieldsOnly && table.equals("workflow_flownode")) columns = "nodeid,ismode";
-            String sql = "select " + columns + " from " + table + " where nodeid in (" + nodes + ")";
+            String sql = "select " + columns + " from " + database.table(table) + " where nodeid in (" + nodes + ")";
             rows.put(table, workflowScoped.contains(table) ? E9FieldSync.query(db, sql + " and workflowid=?", workflowNodeParams) : E9FieldSync.query(db, sql, nodeParams));
         }
         List<JsonObject> forms = E9FieldSync.query(db, "select formid,isbill from workflow_base where id=?", id);
@@ -201,10 +203,8 @@ final class E9Snapshot {
         Set<String> designers = designerNodes(rows);
         for (String type : fieldsOnly ? Arrays.asList("0", "2") : Collections.singletonList("2")) {
             if (activeLayouts(rows, form, type).keySet().containsAll(designers)) continue;
-            String filter = "0".equals(type) ? SHARED_LAYOUT + " and type=0 order by id desc" : SHARED_MOBILE_LAYOUT;
-            List<JsonObject> layouts = E9FieldSync.query(db, "select " + FIELD_LAYOUT_COLUMNS
-                    + ",pluginjson from workflow_nodehtmllayout" + filter, FormTemplateManager.getFORMVIRTUALNODEID(),
-                    value(form, "formid"), value(form, "isbill"));
+            List<JsonObject> layouts = sharedLayout(db, database, FIELD_LAYOUT_COLUMNS + ",pluginjson",
+                    value(form, "formid"), value(form, "isbill"), type);
             if (layouts.isEmpty()) continue;
             JsonObject layout = layouts.get(0);
             rows.put("shared" + type, Collections.singletonList(layout));
@@ -215,16 +215,25 @@ final class E9Snapshot {
         return rows;
     }
 
-    private static void readOtherTables(Map<String, List<JsonObject>> rows, int id) {
+    static List<JsonObject> sharedLayout(Connection db, E9Database database, String columns, String form, String bill,
+            String type) throws SQLException {
+        return E9FieldSync.query(db, database.firstRow("select " + columns + " from workflow_nodehtmllayout" + SHARED_LAYOUT),
+                FormTemplateManager.getFORMVIRTUALNODEID(), form, bill, type);
+    }
+
+    private static void readOtherTables(Map<String, List<JsonObject>> rows, E9Database database, int id) {
         for (String table : Arrays.asList("workflow_browdef", "workflow_browdef_field", "workflow_bdf_dataranage", "workflow_bdf_tab")) {
             rows.put(table, query("select * from " + table + " where workflowid=?", id));
         }
-        rows.put("workflow_datainput_entry", query("select * from Workflow_DataInput_entry where workflowid=?", id));
-        for (String table : Arrays.asList("workflow_datainput_main", "workflow_datainput_table", "workflow_datainput_field")) {
-            String condition = table.endsWith("_main") ? "entryid in (select id from Workflow_DataInput_entry where workflowid=?)"
-                    : "datainputid in (select id from workflow_datainput_main where entryid in "
-                        + "(select id from Workflow_DataInput_entry where workflowid=?))";
-            rows.put(table, query("select * from " + table + " where " + condition, id));
+        String entryTable = database.table("workflow_datainput_entry");
+        String mainTable = database.table("workflow_datainput_main");
+        String entries = "select id from " + entryTable + " where workflowid=?";
+        String mainFilter = "entryid in (" + entries + ")";
+        String detailFilter = "datainputid in (select id from " + mainTable + " where " + mainFilter + ")";
+        rows.put("workflow_datainput_entry", query("select * from " + entryTable + " where workflowid=?", id));
+        rows.put("workflow_datainput_main", query("select * from " + mainTable + " where " + mainFilter, id));
+        for (String table : Arrays.asList("workflow_datainput_table", "workflow_datainput_field")) {
+            rows.put(table, query("select * from " + database.table(table) + " where " + detailFilter, id));
         }
     }
 
