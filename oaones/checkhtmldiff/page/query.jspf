@@ -1,0 +1,170 @@
+<%@ page pageEncoding="UTF-8" %>
+<section id="diff-query" aria-labelledby="query-heading">
+    <header class="page-head">
+        <div>
+            <h1 class="page-title" id="query-heading" tabindex="-1">流程字段一览表</h1>
+            <p class="page-sub" id="query-description">按字段横向对比所选节点的配置，可选择不同版本的节点。</p>
+        </div>
+    </header>
+
+    <form id="diff-form" class="card">
+        <div class="diff-settings">
+            <label>查看方式
+                <select name="source">
+                    <option value="overview">流程字段一览表</option>
+                    <option value="e9">E9 双节点对比</option>
+                    <option value="files">导出文件对比</option>
+                </select>
+            </label>
+            <div class="diff-select-flow" id="flow-picker">
+                <button type="button" class="btn secondary" id="browse-flow">浏览流程</button>
+                <output id="flow-name" aria-label="流程名称">未选择流程</output>
+                <input type="hidden" name="e9FlowId">
+            </div>
+            <label id="base-version"><span>流程版本</span><select name="baseId" disabled><option value="">当前版本</option></select></label>
+            <label id="overview-version">对比版本<select name="overviewTargetId" disabled><option value="">不跨版本</option></select></label>
+            <label id="target-version" hidden>对比版本<select name="targetId" disabled><option value="">当前版本</option></select></label>
+            <div class="diff-select-flow" id="overview-node-controls">
+                <button type="button" class="btn secondary" id="browse-overview-nodes" disabled>选择节点</button>
+                <output id="overview-node-count"></output>
+                <button type="button" class="link" id="reset-overview-nodes" hidden>显示全部节点</button>
+            </div>
+        </div>
+        <p id="flow-status" class="diff-help" role="status"></p>
+
+        <nav class="sub-tabs" id="query-tabs" role="tablist" aria-label="流程查询内容">
+            <button type="button" role="tab" id="query-config-tab" data-tab="config" aria-controls="query-config">字段配置</button>
+            <button type="button" role="tab" id="query-actions-tab" data-tab="actions" aria-controls="query-actions" tabindex="-1">节点 Action</button>
+        </nav>
+
+        <div id="query-config" data-query-panel="config" role="tabpanel" aria-labelledby="query-config-tab">
+        <fieldset id="e9-inputs" hidden disabled>
+            <legend>选择节点</legend>
+            <div class="diff-settings diff-nodes">
+                <label>基准节点<select name="baseNodeId" required disabled><option value="">请选择</option></select></label>
+                <label>对比节点<select name="targetNodeId" required disabled><option value="">请选择</option></select></label>
+            </div>
+            <p id="node-status" class="diff-help" role="status"></p>
+        </fieldset>
+
+        <fieldset id="file-inputs" hidden disabled>
+            <legend>导入模板</legend>
+            <div class="diff-settings">
+                <label>基准模板<input type="file" name="base" accept=".wewf,.zip,.xml,.json" required></label>
+                <label>对比模板（可选）<input type="file" name="target" accept=".wewf,.zip,.xml,.json"></label>
+                <label>基准版本号<input type="text" name="baseVersion" maxlength="100" required pattern=".*\S.*" title="请输入基准版本号"></label>
+                <label>对比版本号<input type="text" name="targetVersion" maxlength="100" required pattern=".*\S.*" title="请输入对比版本号" disabled></label>
+            </div>
+            <p class="diff-help">支持 E9 .wewf 导出包以及 JSON、XML 模板。每份上传模板都须填写版本号。</p>
+        </fieldset>
+
+        <div class="diff-actions" id="compare-actions" hidden>
+            <fieldset class="diff-options">
+                <legend>HTML 对比选项</legend>
+                <label><input type="checkbox" name="ignoreSpaces"> 忽略标签间空格及缩进</label>
+                <label><input type="checkbox" name="ignoreNewlines"> 忽略换行</label>
+                <label><input type="checkbox" name="ignoreComments"> 忽略 HTML 注释</label>
+            </fieldset>
+            <button class="btn" type="submit" id="run-diff" disabled>确定</button>
+        </div>
+        <p id="diff-status" role="status" class="diff-status" hidden></p>
+        </div>
+    </form>
+
+    <section id="query-actions" class="card" data-query-panel="actions" role="tabpanel" aria-labelledby="query-actions-tab" hidden>
+        <div class="diff-action-filters diff-tab-filters">
+            <label>是否启用
+                <select id="query-action-enabled" disabled>
+                    <option value="">全部</option>
+                    <option value="true">已启用</option>
+                    <option value="false">未启用</option>
+                </select>
+            </label>
+        </div>
+        <p id="action-status" class="diff-status" role="status"></p>
+        <button type="button" class="btn secondary" id="retry-actions" hidden>重新读取</button>
+        <div id="action-tables"></div>
+    </section>
+
+    <div id="overview-config">
+    <section id="field-overview" class="card" hidden aria-label="所选节点字段对比">
+        <div id="overview-stale" class="diff-stale" role="alert" hidden>
+            <span></span> <button type="button" class="btn secondary">重新读取</button>
+        </div>
+        <div class="diff-tab-toolbar">
+            <div class="diff-view" id="overview-views" role="group" aria-label="一览表查看方式">
+                <button type="button" data-view="cells" aria-controls="overview-cell-preview" aria-pressed="false">单元格预览</button>
+                <button type="button" data-view="field" aria-pressed="true">字段属性</button>
+                <button type="button" data-view="formula" aria-pressed="false">公式</button>
+                <button type="button" data-view="sql" aria-pressed="false">字段属性 SQL</button>
+            </div>
+            <div id="overview-review-controls" class="diff-review-controls">
+                <div class="diff-tab-filters">
+                    <input type="search" id="overview-search" class="diff-field-search" aria-label="搜索字段名、ID 或配置" placeholder="搜索字段名、ID 或配置">
+                    <select id="overview-status" aria-label="按字段状态筛选">
+                        <option value="">全部字段状态</option>
+                        <option value="different">PC 与 EM 不一致</option>
+                        <option>必填</option><option>可编辑</option><option>只读</option>
+                        <option value="hidden">隐藏或不显示</option><option>未配置</option>
+                    </select>
+                    <label><input type="checkbox" id="overview-changed"> 仅显示差异</label>
+                    <button type="button" class="link diff-clear-filters" id="overview-filter-clear" hidden>清除筛选</button>
+                </div>
+                <div class="diff-view" id="overview-field-views" role="group" aria-label="字段属性展示方式">
+                    <button type="button" data-field-view="tree" aria-pressed="true">字段树</button>
+                    <button type="button" data-field-view="table" aria-pressed="false">表格预览</button>
+                </div>
+            </div>
+        </div>
+        <p class="diff-result-feedback" id="overview-info" role="status"></p>
+        <div id="overview-cell-preview" class="diff-cell-preview" hidden></div>
+        <div id="overview-sync-tools" class="overview-sync-tools">
+            <button class="btn" type="button" id="overview-sync" disabled>批量同步</button>
+            <button class="btn danger" type="button" id="overview-delete" disabled>批量删除</button>
+            <output id="overview-sync-count" aria-live="polite"></output>
+            <button class="link" type="button" id="overview-sync-clear" hidden>清空勾选</button>
+        </div>
+        <div id="overview-grid" tabindex="0" role="region" aria-label="各节点配置明细"></div>
+        <div class="pager" id="overview-pager"></div>
+    </section>
+    </div>
+    <div id="sync-preview-mask" class="modal-mask" aria-hidden="true"></div>
+    <section id="sync-preview" class="modal" data-modal-mask="sync-preview-mask" role="dialog"
+             aria-modal="true" aria-labelledby="sync-preview-title" aria-hidden="true">
+        <div class="modal-head">
+            <span id="sync-preview-title">批量同步预览</span>
+            <button type="button" class="modal-close" data-modal-close="sync-preview" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+            <p id="sync-preview-summary"></p>
+            <label>查看目标 <select id="sync-preview-target"></select></label>
+            <p class="diff-help">下表显示当前配置。确认后会对全部所选目标执行，实际更新和跳过数量以保存结果为准。</p>
+            <div class="diff-preview-scroll">
+                <table><thead><tr><th>字段与来源</th><th>来源配置</th><th>目标当前配置</th></tr></thead>
+                    <tbody id="sync-preview-rows"></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn secondary" data-modal-close="sync-preview" autofocus>取消</button>
+            <button type="button" class="btn" id="sync-preview-submit">确认同步</button>
+        </div>
+    </section>
+    <div id="overview-delete-mask" class="modal-mask" aria-hidden="true"></div>
+    <section id="overview-delete-options" class="modal" data-modal-mask="overview-delete-mask"
+             role="dialog" aria-modal="true" aria-labelledby="overview-delete-heading" aria-hidden="true">
+        <div class="modal-head">
+            <span id="overview-delete-heading">批量删除字段</span>
+            <button type="button" class="modal-close" data-modal-close="overview-delete-options" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+            <p id="overview-delete-summary"></p>
+            <p>仅处理勾选端的节点自有布局。删除字段会移除标签和控件，删除整行还会移除字段所在的布局行及同行字段。</p>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn secondary" data-modal-close="overview-delete-options" autofocus>取消</button>
+            <button type="button" class="btn danger" id="overview-delete-fields">删除字段</button>
+            <button type="button" class="btn danger" id="overview-delete-rows">删除整行</button>
+        </div>
+    </section>
+</section>

@@ -1,0 +1,40 @@
+<%@ page language="java" contentType="text/html; charset=UTF-8" trimDirectiveWhitespaces="true" %>
+<%@ page import="com.customization.oaones.checkhtmldiff.CompareEndpoint,weaver.hrm.HrmUserVarify,weaver.hrm.User" %>
+<%@ include file="/oaones/checkhtmldiff/page/assets.jsp" %>
+<%
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
+    User checkDiffUser = HrmUserVarify.getUser(request, response);
+    if (checkDiffUser == null) {
+        response.sendRedirect(checkDiffContext + "/wui/index.html");
+        return;
+    }
+    if (!CompareEndpoint.allowed(checkDiffUser)) {
+        response.sendError(403);
+        return;
+    }
+    String checkDiffUrl = checkDiffContext + checkDiffRoot;
+%>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>流程模板对比 · 泛微 E9</title>
+    <link rel="stylesheet" href="<%=checkDiffContext%>/oaones/scripts/css/style.css?v=<%=aiAssetV%>">
+    <link rel="stylesheet" href="<%=checkDiffUrl%>/assents/css/compare.css?v=<%=aiAssetV%>">
+</head>
+<body>
+<main class="page check-diff" id="check-diff" data-api="<%=checkDiffUrl%>/page/api.jsp"
+      data-max-bytes="<%=CompareEndpoint.uploadLimit()%>">
+    <%@ include file="query.jspf" %>
+    <%@ include file="result.jspf" %>
+</main>
+<% for (String script : checkDiffScripts) { %>
+<script src="<%=checkDiffContext%>/oaones/scripts/js/<%=script%>.js?v=<%=aiAssetV%>"></script>
+<% } %>
+<script src="<%=checkDiffUrl%>/assents/js/compare.js?v=<%=aiAssetV%>"></script>
+</body>
+</html>

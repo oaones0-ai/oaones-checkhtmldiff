@@ -1,0 +1,122 @@
+<%@ page pageEncoding="UTF-8" %>
+<section id="diff-results" hidden aria-labelledby="result-heading">
+    <header class="page-head">
+        <h1 class="page-title" id="result-heading" tabindex="-1">对比结果</h1>
+        <div class="page-actions">
+            <button type="button" class="btn secondary" id="undo-removal" hidden>撤销上次移除</button>
+            <button type="button" class="btn secondary" id="restore-report" hidden>恢复全部</button>
+            <button type="button" class="btn secondary" id="export-json">导出 JSON</button>
+            <button type="button" class="btn secondary" id="export-md">导出 Markdown</button>
+            <button type="button" class="btn" id="back-query">返回查询</button>
+        </div>
+    </header>
+    <div id="result-stale" class="diff-stale" role="alert" hidden>
+        <span></span> <button type="button" class="btn secondary">重新读取</button>
+    </div>
+    <div class="card">
+        <div class="diff-report-heading">
+            <div>
+                <h2 id="result-flow"></h2>
+                <p id="result-meta" class="diff-help"></p>
+            </div>
+            <time id="result-time" hidden></time>
+        </div>
+        <dl class="diff-report-sides" id="result-sides" aria-label="对比对象"></dl>
+        <dl class="diff-metrics" id="diff-metrics" aria-label="整份报告汇总"></dl>
+        <div class="diff-tab-toolbar">
+            <nav class="sub-tabs" id="result-tabs" role="tablist" aria-label="结果分类">
+                <button type="button" role="tab" id="tab-html" data-tab="html" aria-controls="panel-html" tabindex="0">HTML 差异</button>
+                <button type="button" role="tab" id="tab-props" data-tab="props" aria-controls="panel-props" tabindex="-1">属性差异</button>
+                <button type="button" role="tab" id="tab-formulas" data-tab="formulas" aria-controls="panel-formulas" tabindex="-1">公式对比</button>
+                <button type="button" role="tab" id="tab-sql" data-tab="sql" aria-controls="panel-sql" tabindex="-1">字段属性 SQL</button>
+                <button type="button" role="tab" id="tab-file-actions" data-tab="file-actions" aria-controls="panel-file-actions" tabindex="-1" hidden>节点 Action</button>
+                <button type="button" role="tab" id="tab-warnings" data-tab="warnings" aria-controls="panel-warnings" tabindex="-1">告警</button>
+            </nav>
+            <div class="diff-review-controls" id="result-review-controls">
+                <input type="search" id="result-search" class="diff-field-search" aria-label="搜索字段名、ID 或配置" placeholder="搜索字段名、ID 或配置">
+                <div class="diff-tab-filters" id="result-filters">
+                    <label id="diff-filter">变更类型
+                        <select id="change-filter">
+                            <option value="">全部</option><option value="changed">仅显示变更</option>
+                            <option value="add">新增</option><option value="update">修改</option>
+                            <option value="delete">删除</option><option value="same">一致</option>
+                        </select>
+                    </label>
+                    <label>布局
+                        <select id="layout-filter">
+                            <option value="">全部布局</option>
+                            <option value="0">PC 布局</option>
+                            <option value="2">EM 布局</option>
+                            <option value="1">打印布局</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="diff-preview-filter" hidden><input type="checkbox" id="props-changed"> <span>仅显示差异字段</span></label>
+                <button type="button" class="link diff-clear-filters" id="result-filter-reset" hidden>清除筛选</button>
+                <div class="diff-view" id="html-tools" role="group" aria-label="HTML 展示方式" hidden>
+                    <button type="button" id="html-cell-view" aria-controls="html-cell-preview" aria-pressed="false">单元格预览</button>
+                    <button type="button" id="html-diff-view" aria-controls="html-rows html-pager" aria-pressed="true">差异列表</button>
+                </div>
+                <div id="props-tools" hidden>
+                    <div class="diff-view" role="group" aria-label="属性展示方式">
+                        <button type="button" id="props-tree" aria-pressed="true">字段树</button>
+                        <button type="button" id="props-preview" aria-pressed="false">权限预览</button>
+                    </div>
+                    <label><input type="checkbox" id="props-full"> 显示完整 JSON</label>
+                </div>
+            </div>
+        </div>
+        <p class="diff-result-feedback" id="result-filter-status" role="status"></p>
+        <div id="result-sync-tools" class="result-sync-tools" hidden>
+            <div class="result-action-controls" id="result-sync-options">
+                <label>同步方向 <select id="result-sync-direction"></select></label>
+                <label><input type="checkbox" id="result-sync-all"> 勾选筛选结果</label>
+                <span id="result-sync-count" aria-live="polite"></span>
+                <button type="button" class="btn" id="result-sync" disabled>批量同步</button>
+            </div>
+            <div class="result-action-controls" id="result-delete-options" hidden>
+                <label>删除范围 <select id="result-delete-side"></select></label>
+                <label><input type="checkbox" id="result-delete-all"> 勾选筛选结果</label>
+                <span id="result-delete-count" aria-live="polite"></span>
+            </div>
+            <button type="button" class="btn danger" id="result-delete">批量删除</button>
+            <button type="button" class="link" id="result-delete-cancel" hidden>返回同步</button>
+        </div>
+        <div id="panel-html" class="tab-panel" data-tab-panel="html" role="tabpanel" aria-labelledby="tab-html">
+            <div id="html-cell-delete-options" hidden></div>
+            <div id="html-cell-preview" class="diff-cell-preview" hidden></div>
+            <div id="html-rows" class="diff-rows"></div><div id="html-pager" class="pager"></div>
+        </div>
+        <div id="panel-props" class="tab-panel" data-tab-panel="props" role="tabpanel" aria-labelledby="tab-props">
+            <div id="props-rows" class="diff-rows"></div>
+            <div id="props-overview" class="diff-overview-grid" role="region" aria-label="字段属性预览" tabindex="0" hidden></div>
+            <div id="props-pager" class="pager"></div>
+        </div>
+        <div id="panel-formulas" class="tab-panel" data-tab-panel="formulas" role="tabpanel" aria-labelledby="tab-formulas">
+            <div id="formulas-rows" class="diff-rows"></div>
+            <div id="formulas-overview" class="diff-overview-grid" role="region" aria-label="公式预览" tabindex="0" hidden></div>
+            <div id="formulas-pager" class="pager"></div>
+        </div>
+        <div id="panel-sql" class="tab-panel" data-tab-panel="sql" role="tabpanel" aria-labelledby="tab-sql">
+            <p class="diff-help">PC 和 EM 共用字段属性 SQL。</p>
+            <div id="sql-rows" class="diff-rows"></div>
+            <div id="sql-overview" class="diff-overview-grid" role="region" aria-label="字段属性 SQL 预览" tabindex="0" hidden></div>
+            <div id="sql-pager" class="pager"></div>
+        </div>
+        <div id="panel-warnings" class="tab-panel" data-tab-panel="warnings" role="tabpanel" aria-labelledby="tab-warnings">
+            <ul id="warnings-rows"></ul><div id="warnings-pager" class="pager"></div>
+        </div>
+        <div id="panel-file-actions" class="tab-panel" data-tab-panel="file-actions" role="tabpanel" aria-labelledby="tab-file-actions">
+            <div class="diff-action-filters diff-tab-filters">
+                <label>是否启用
+                    <select id="file-action-enabled">
+                        <option value="">全部</option>
+                        <option value="true">已启用</option>
+                        <option value="false">未启用</option>
+                    </select>
+                </label>
+            </div>
+            <div id="file-action-tables"></div>
+        </div>
+    </div>
+</section>
