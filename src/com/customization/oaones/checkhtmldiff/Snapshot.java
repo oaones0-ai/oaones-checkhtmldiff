@@ -143,10 +143,12 @@ final class Snapshot {
     }
 
     static final class PlatformLayout {
+        final E9ScriptBlock script;
         final Map<String, Integer> fields;
         final boolean designReadable, editable;
 
-        PlatformLayout(Map<String, Integer> fields, boolean designReadable, boolean editable) {
+        PlatformLayout(Map<String, Integer> fields, boolean designReadable, boolean editable, E9ScriptBlock script) {
+            this.script = script;
             this.fields = fields;
             this.designReadable = designReadable;
             this.editable = editable;

@@ -93,8 +93,9 @@
         </div>
         <div class="diff-tab-toolbar">
             <div class="diff-view" id="overview-views" role="group" aria-label="一览表查看方式">
+                <button type="button" data-view="script" aria-controls="overview-grid" aria-pressed="true">JS 代码块</button>
                 <button type="button" data-view="cells" aria-controls="overview-cell-preview" aria-pressed="false">单元格预览</button>
-                <button type="button" data-view="field" aria-pressed="true">字段属性</button>
+                <button type="button" data-view="field" aria-pressed="false">字段属性</button>
                 <button type="button" data-view="formula" aria-pressed="false">公式</button>
                 <button type="button" data-view="sql" aria-pressed="false">字段属性 SQL</button>
             </div>
@@ -128,6 +129,42 @@
         <div class="pager" id="overview-pager"></div>
     </section>
     </div>
+    <div id="script-targets-mask" class="modal-mask" aria-hidden="true"></div>
+    <section id="script-targets" class="modal" data-modal-mask="script-targets-mask" role="dialog"
+             aria-modal="true" aria-labelledby="script-targets-title" aria-hidden="true">
+        <div class="modal-head">
+            <span id="script-targets-title">选择 JS 同步目标</span>
+            <button type="button" class="modal-close" data-modal-close="script-targets" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+            <p id="script-targets-source"></p>
+            <div class="script-targets-toolbar">
+                <input id="script-targets-search" type="search" aria-label="搜索节点名称、ID 或版本"
+                       placeholder="搜索节点名称、ID 或版本" autocomplete="off" autofocus>
+                <label><input id="script-targets-unconfigured" type="checkbox"> 仅显示未配置</label>
+                <button type="button" id="script-targets-all" class="btn secondary"
+                        title="批量勾选当前筛选结果中的可选项" disabled>一键全选</button>
+            </div>
+            <div class="script-targets-scroll">
+                <table class="grid" aria-label="各节点可同步的端别">
+                    <thead><tr>
+                        <th scope="col">目标节点</th>
+                        <th scope="col">
+                            <label><input id="script-targets-all-0" type="checkbox" aria-label="批量选择可见 PC 端目标" disabled> PC 端</label>
+                        </th>
+                        <th scope="col">
+                            <label><input id="script-targets-all-2" type="checkbox" aria-label="批量选择可见 EM 端目标" disabled> EM 端</label>
+                        </th>
+                    </tr></thead>
+                    <tbody id="script-targets-rows"></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn secondary" data-modal-close="script-targets">取消</button>
+            <button type="button" class="btn" id="script-targets-preview" disabled>预览同步</button>
+        </div>
+    </section>
     <div id="sync-preview-mask" class="modal-mask" aria-hidden="true"></div>
     <section id="sync-preview" class="modal" data-modal-mask="sync-preview-mask" role="dialog"
              aria-modal="true" aria-labelledby="sync-preview-title" aria-hidden="true">
@@ -140,7 +177,7 @@
             <label>查看目标 <select id="sync-preview-target"></select></label>
             <p class="diff-help">下表显示当前配置。确认后会对全部所选目标执行，实际更新和跳过数量以保存结果为准。</p>
             <div class="diff-preview-scroll">
-                <table><thead><tr><th>字段与来源</th><th>来源配置</th><th>目标当前配置</th></tr></thead>
+                <table><thead><tr><th>配置与来源</th><th>来源配置</th><th>目标当前配置</th></tr></thead>
                     <tbody id="sync-preview-rows"></tbody>
                 </table>
             </div>

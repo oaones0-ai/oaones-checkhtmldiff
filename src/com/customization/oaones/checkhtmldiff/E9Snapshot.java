@@ -37,7 +37,7 @@ final class E9Snapshot {
         "workflow_formula_htmllayout", "workflow_nodehtmllayout"
     };
     private static final String FIELD_LAYOUT_COLUMNS =
-            "id,nodeid,formid,isbill,type,viewtype,isactive,layoutname,datajson,syspath,version";
+            "id,nodeid,formid,isbill,type,viewtype,isactive,layoutname,datajson,syspath,version,scripts,scriptstr,stylestr";
     private static final String SHARED_LAYOUT =
             " where nodeid=? and formid=? and isbill=? and isactive=1 and type=? order by id desc";
     static final String SHARED_MOBILE_FORMULAS =
@@ -537,7 +537,8 @@ final class E9Snapshot {
             String html = new WFNodeFieldManager().readHtmlFile(path);
             if (html != null && !html.trim().isEmpty()) fields = LayoutVisibility.htmlFields(html);
         }
-        return new Snapshot.PlatformLayout(fields, designReadable, !inherited && designReadable && E9LayoutFieldSync.supported(row));
+        return new Snapshot.PlatformLayout(fields, designReadable, !inherited && designReadable && E9LayoutFieldSync.supported(row),
+                E9ScriptBlock.read(row, inherited));
     }
 
     private static ParseExcelLayout converter(Snapshot out, Snapshot.Node node, JsonObject row, User user) {

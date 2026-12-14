@@ -508,6 +508,7 @@
 
     async function loadNodes() {
         const sequence = ++requestedNodes;
+        closeScriptMatches();
         overviewStale.hidden = true;
         overviewData = null;
         byId("field-overview").hidden = true;
@@ -2820,11 +2821,11 @@
     const overviewSyncClear = byId("overview-sync-clear");
     const overviewFieldViews = byId("overview-field-views");
     const overviewPager = OaonesTable.pager({ key: "checkdiff-overview", el: "overview-pager", size: 50, onChange: renderOverview });
-    let overviewView = "field";
+    let overviewView = "script";
     let overviewFieldView = "tree";
     byId("overview-views").addEventListener("click", (event) => {
         const view = event.target.dataset.view;
-        if (busy || !overviewData || (!ownValue(overviewViews, view) && view !== "cells") || view === overviewView) return;
+        if (busy || !overviewData || (!ownValue(overviewViews, view) && view !== "cells" && view !== "script") || view === overviewView) return;
         overviewView = view;
         overviewData.selection.clear();
         renderOverview();
@@ -2870,6 +2871,12 @@
         const { selection, nodes } = overviewData;
         const previewDelete = byId("overview-cell-preview").querySelector(".overview-preview-delete");
         if (previewDelete) previewDelete.disabled = overviewLocked() || Boolean(overviewData.cellPreview?.refreshNeeded);
+        if (overviewView === "script") {
+            for (const button of byId("overview-grid").querySelectorAll("[data-sync-script]")) {
+                button.disabled = overviewLocked();
+            }
+            return;
+        }
         const cells = overviewSelectedCells(overviewData);
         const multipleSources = cells.length > selection.size;
         const hasTarget = cells.length && !multipleSources
@@ -3025,7 +3032,10 @@
         const label = (scope) => [scope.versionLabel, scope.name || "未命名节点", "ID " + scope.id,
             scope.platform, scope.layout, scope.layoutId && "模板 ID " + scope.layoutId].filter(Boolean).join(" · ");
         const modeText = mode === "overwrite" ? "覆盖对应配置" : "保留已有配置，仅补充缺项";
-        byId("sync-preview-summary").textContent = overviewViews[type] + " · " + cells.length + " 个来源项 · "
+        const script = type === "script";
+        byId("sync-preview-summary").textContent = script
+            ? "将使用 " + scriptPlatforms[sourceLayoutType] + "的 JS 代码覆盖 " + targets.length + " 个所选目标布局。"
+            : overviewViews[type] + " · " + cells.length + " 个来源项 · "
             + targets.length + " 个目标。将" + modeText + "。"
             + (type === "field" ? "字段权限两端共用，缺失的布局字段可能追加到表格末尾。"
                 : "联动公式与字段属性 SQL 可能共用一条记录，覆盖会影响原联动方式。");
@@ -3044,6 +3054,19 @@
         };
         picker.onchange = () => {
             const target = targets[picker.selectedIndex];
+            if (script) {
+                const source = cells[0].scope;
+                const targetType = target.layoutType;
+                const panes = scriptSourcePanes([scriptOf(source, sourceLayoutType), scriptOf(target, targetType)],
+                    [sourceLayoutType, targetType]);
+                const tr = node("tr");
+                tr.append(node("td", label(source)));
+                [sourceLayoutType, targetType].forEach((platform, i) => {
+                    tr.insertCell().append(node("strong", scriptPlatforms[platform]), panes[i]);
+                });
+                body.replaceChildren(tr);
+                return;
+            }
             const targetKey = target.versionId + "/" + target.id;
             const targetRows = data.selected.some(({ key }) => key === targetKey) ? data.rows[type]
                 : collectOverviewRows(data.snapshots, [{ ...target, key: targetKey }], type).rows[type];
@@ -3294,8 +3317,9 @@
     }
 
     function showOverview(snapshots) {
+        closeScriptMatches();
         overviewData = { snapshots, nodes: overviewNodes(snapshots), selection: new Map(), openFields: new Set(), openTreeFields: new Set() };
-        overviewView = "field";
+        overviewView = "script";
         overviewSearch.value = "";
         overviewChanged.checked = false;
         overviewStatus.value = "";
@@ -4188,6 +4212,392 @@
         return false;
     }
 
+    const scriptPlatforms = { 0: "PC 端", 2: "EM 端" };
+    const scriptPlatformKeys = Object.keys(scriptPlatforms);
+    const scriptNumberLimit = 200;
+    let scriptSourceId = 0;
+
+    function scriptOf(scope, platform) {
+        return fieldPlatformLayout(scope, platform)?.script;
+    }
+
+    function scriptTargetUnavailable(source, target) {
+        if (!target) return "无可用布局";
+        if (target.error) return target.error;
+        if (target.inherited) return "继承模板";
+        if (!target.layoutId) return "无可用布局";
+        if (target.formKey !== source.formKey) return "表单不同";
+        return target.text === source.text ? "代码一致" : "";
+    }
+
+    function previewScriptSync(data, source, sourceLayoutType, targets) {
+        if (overviewLocked() || data !== overviewData || overviewView !== "script") return;
+        closeScriptMatches();
+        const ref = ({ id, versionId }) => ({ nodeId: id, versionId });
+        const layouts = targets.map(({ scope, layoutType }) => ({
+            ...scope, layoutType, layoutId: scriptOf(scope, layoutType).layoutId, platform: scriptPlatforms[layoutType]
+        }));
+        previewOverviewSync(data, {
+            type: "script", mode: "overwrite", sourceLayoutType,
+            sources: [ref(source)],
+            targets: layouts.map((layout) => ({ ...ref(layout), layoutType: layout.layoutType, layoutId: layout.layoutId }))
+        }, [{ scope: source }], layouts);
+    }
+
+    function chooseScriptTargets(data, source, platform) {
+        if (overviewLocked() || data !== overviewData || overviewView !== "script") return;
+        closeScriptMatches();
+        const modal = byId("script-targets");
+        const search = byId("script-targets-search");
+        const unconfigured = byId("script-targets-unconfigured");
+        const bulk = byId("script-targets-all");
+        const body = byId("script-targets-rows");
+        const preview = byId("script-targets-preview");
+        const columns = Object.keys(scriptPlatforms).map((layoutType) => ({
+            layoutType, input: byId("script-targets-all-" + layoutType)
+        }));
+        const block = scriptOf(source, platform);
+        const label = ({ name, id, versionLabel }) => (name || "未命名节点") + " · " + versionLabel + " · ID " + id;
+        byId("script-targets-source").textContent = "来源 " + label(source) + " · " + scriptPlatforms[platform];
+        search.value = "";
+        unconfigured.checked = false;
+        body.replaceChildren();
+        const rows = [];
+        for (const scope of data.nodes) {
+            if (scope.key === source.key) continue;
+            const candidates = columns.map(({ layoutType }) => {
+                const target = scriptOf(scope, layoutType);
+                return { layoutType, configured: Boolean(target?.text), unavailable: scriptTargetUnavailable(block, target) };
+            });
+            if (candidates.every(({ unavailable }) => unavailable)) continue;
+            const row = body.insertRow();
+            const title = label(scope);
+            const heading = node("th", title);
+            heading.scope = "row";
+            row.append(heading);
+            const choices = candidates.map(({ layoutType, configured, unavailable }) => {
+                const input = node("input");
+                input.type = "checkbox";
+                input.setAttribute("aria-label", title + " · " + scriptPlatforms[layoutType]);
+                const status = node("span");
+                const option = node("label");
+                option.append(input, document.createTextNode(" "), status);
+                row.insertCell().append(option);
+                return { input, status, scope, layoutType, configured, unavailable };
+            });
+            rows.push({ row, title: title.toLowerCase(), choices });
+        }
+        const empty = body.insertRow();
+        const message = empty.insertCell();
+        message.colSpan = 3;
+        const choices = rows.flatMap((row) => row.choices);
+        let visibleChoices = [];
+        const visibleColumn = (layoutType) => visibleChoices.filter((choice) => choice.layoutType === layoutType);
+        const isChecked = ({ input }) => input.checked;
+        const refreshControls = () => {
+            const selectedCount = choices.filter(isChecked).length;
+            preview.disabled = !selectedCount;
+            preview.textContent = selectedCount ? "预览同步（" + selectedCount + "）" : "预览同步";
+            bulk.disabled = !visibleChoices.length;
+            bulk.textContent = !bulk.disabled && visibleChoices.every(isChecked) ? "取消全选" : "一键全选";
+            for (const { layoutType, input } of columns) {
+                const visible = visibleColumn(layoutType);
+                const checkedCount = visible.filter(isChecked).length;
+                input.disabled = !visible.length;
+                input.checked = checkedCount > 0 && checkedCount === visible.length;
+                input.indeterminate = checkedCount > 0 && !input.checked;
+            }
+        };
+        const applyFilters = () => {
+            const query = search.value.trim().toLowerCase();
+            const onlyUnconfigured = unconfigured.checked;
+            const configuredStatus = onlyUnconfigured ? "已配置" : "将覆盖";
+            visibleChoices = [];
+            for (const { row, title, choices } of rows) {
+                for (const { input, status, configured, unavailable } of choices) {
+                    input.disabled = Boolean(unavailable) || (onlyUnconfigured && configured);
+                    if (input.disabled) input.checked = false;
+                    status.textContent = unavailable || (configured ? configuredStatus : "未配置");
+                }
+                const available = choices.filter(({ input }) => !input.disabled);
+                row.hidden = !title.includes(query) || !available.length;
+                if (!row.hidden) visibleChoices.push(...available);
+            }
+            empty.hidden = visibleChoices.length > 0;
+            message.textContent = onlyUnconfigured ? "没有匹配的未配置目标。" : "没有匹配的目标节点。";
+            refreshControls();
+        };
+        const batchSelect = (targets, checked) => {
+            for (const { input } of targets) input.checked = checked;
+            refreshControls();
+        };
+        body.onchange = refreshControls;
+        search.oninput = applyFilters;
+        unconfigured.onchange = applyFilters;
+        bulk.onclick = () => batchSelect(visibleChoices, !visibleChoices.every(isChecked));
+        for (const { layoutType, input } of columns) {
+            input.onchange = () => batchSelect(visibleColumn(layoutType), input.checked);
+        }
+        preview.onclick = () => {
+            const selected = choices.filter(isChecked).map(({ scope, layoutType }) => ({ scope, layoutType }));
+            if (!selected.length) return;
+            OaonesModal.close(modal);
+            previewScriptSync(data, source, platform, selected);
+        };
+        applyFilters();
+        OaonesModal.open(modal);
+    }
+
+    function scriptSourcePanes(blocks, platforms) {
+        const sources = blocks.map((block) => block?.text?.replace(/\r\n?|[\u2028\u2029]/g, "\n") || "");
+        const lineCounts = sources.map((text) => text ? text.split("\n").length : 0);
+        const maxLines = Math.max(...lineCounts, 1);
+        const panes = sources.map((text, i) => {
+            const pane = node("div", undefined, "script-source");
+            pane.tabIndex = 0;
+            pane.setAttribute("role", "region");
+            pane.setAttribute("aria-label", scriptPlatforms[platforms[i]] + " JS 源码");
+            pane.style.setProperty("--script-lines", maxLines);
+            if (text) {
+                const numbers = Array.from({ length: lineCounts[i] }, (_, index) => index + 1).join("\n");
+                const gutter = node("span", numbers, "script-line-numbers");
+                gutter.setAttribute("aria-hidden", "true");
+                pane.append(gutter, node("code", text));
+            } else {
+                pane.append(node("span", blocks[i]?.error || (blocks[i] ? "未配置" : "无可用布局"), "script-source-empty"));
+            }
+            return pane;
+        });
+        const positions = [0, 0];
+        panes.forEach((pane, i) => {
+            pane.addEventListener("scroll", () => {
+                if (pane.scrollTop === positions[i]) return;
+                const other = panes[1 - i];
+                positions[i] = pane.scrollTop;
+                other.scrollTop = pane.scrollTop;
+                positions[1 - i] = other.scrollTop;
+            });
+        });
+        return panes;
+    }
+
+    function addScriptViewer(row, heading, blocks) {
+        const button = node("button", "查看代码", "link overview-script-open");
+        button.type = "button";
+        button.setAttribute("aria-expanded", "false");
+        const detail = node("tr");
+        detail.hidden = true;
+        button.addEventListener("click", () => {
+            if (!detail.cells.length) {
+                detail.id = "script-source-" + ++scriptSourceId;
+                detail.insertCell();
+                for (const pane of scriptSourcePanes(blocks, scriptPlatformKeys)) detail.insertCell().append(pane);
+                row.after(detail);
+                button.setAttribute("aria-controls", detail.id);
+            }
+            detail.hidden = !detail.hidden;
+            button.setAttribute("aria-expanded", String(!detail.hidden));
+            button.textContent = detail.hidden ? "查看代码" : "收起代码";
+        });
+        heading.append(button);
+    }
+
+    function indexScripts(nodes) {
+        const variants = new Map();
+        const writable = new Map();
+        for (const platform of scriptPlatformKeys) {
+            for (const scope of nodes) {
+                const block = scriptOf(scope, platform);
+                if (!block || block.error) continue;
+                const { text, formKey } = block;
+                if (text && !variants.has(text)) variants.set(text, variants.size + 1);
+                if (!block.layoutId || block.inherited) continue;
+                if (!writable.has(formKey)) writable.set(formKey, { total: 0, byText: new Map() });
+                const stats = writable.get(formKey);
+                stats.total++;
+                stats.byText.set(text, (stats.byText.get(text) || 0) + 1);
+            }
+        }
+        return { variants, writable };
+    }
+
+    function scriptRows(scopes) {
+        const stats = scriptPlatformKeys.map((platform) => {
+            const counts = new Map();
+            for (const scope of scopes) {
+                const block = scriptOf(scope, platform);
+                if (!block || block.error) continue;
+                const { text } = block;
+                counts.set(text, (counts.get(text) || 0) + 1);
+            }
+            const max = Math.max(0, ...counts.values());
+            const tied = counts.size > 1 && [...counts.values()].filter((count) => count === max).length > 1;
+            return (text) => tied || counts.get(text) < max;
+        });
+        return scopes.map((scope) => {
+            const blocks = scriptPlatformKeys.map((platform) => scriptOf(scope, platform));
+            const mismatch = blocks.every((block) => block && !block.error) && blocks[0].text !== blocks[1].text;
+            const differences = blocks.map((block, i) => !block || block.error || mismatch || stats[i](block.text));
+            return { scope, blocks, differences, mismatch };
+        });
+    }
+
+    function scriptNumberLabel(text, variants) {
+        if (!text) return "未配置";
+        const number = variants.get(text);
+        return number <= scriptNumberLimit ? "代码 " + number : "未编号";
+    }
+
+    function closeScriptMatches() {
+        for (const dialog of [...app.querySelectorAll(".overview-script-dialog[open]")].reverse()) {
+            dialog.close();
+            dialog.remove();
+        }
+    }
+
+    function openScriptMatches(data, index, source, platform, same, trigger) {
+        if (data !== overviewData || overviewView !== "script") return;
+        const { text } = scriptOf(source, platform);
+        const matches = data.nodes.filter((scope) => {
+            const block = scriptOf(scope, platform);
+            return scope.key !== source.key && block && !block.error && (block.text === text) === same;
+        });
+        const rows = scriptRows(matches);
+        const label = same ? "相同" : "不同";
+        const depth = app.querySelectorAll(".overview-script-dialog[open]").length + 1;
+        const dialog = node("dialog", undefined, "overview-script-dialog");
+        const title = node("h2", "JS 代码" + label + "的节点");
+        title.id = "overview-script-matches-" + depth;
+        dialog.setAttribute("aria-labelledby", title.id);
+        const header = node("header", undefined, "diff-report-heading");
+        const close = node("button", "关闭", "btn secondary small");
+        close.type = "button";
+        close.autofocus = true;
+        header.append(title, close);
+        const summary = node("p", [source.name || "未命名节点", source.versionLabel, "ID " + source.id, scriptPlatforms[platform],
+            scriptNumberLabel(text, index.variants), matches.length + " 个其他节点"].join(" · "), "diff-result-feedback");
+        const grid = node("div", undefined, "diff-overview-grid");
+        grid.tabIndex = 0;
+        grid.setAttribute("role", "region");
+        grid.setAttribute("aria-label", "JS 代码" + label + "的节点表格");
+        const pagination = node("div", undefined, "pager");
+        const render = () => {
+            grid.replaceChildren(scriptTable(data, index, pager.apply(rows), "没有找到同端 JS 代码" + label + "的其他节点。"));
+            grid.scrollTop = 0;
+            pager.render();
+        };
+        const pager = OaonesTable.pager({ key: "checkdiff-script-matches-" + depth, el: pagination, size: 50, onChange: render });
+        pager.reset();
+        render();
+        pagination.hidden = !rows.length;
+        dialog.append(header, summary, grid, pagination);
+        const dismiss = () => {
+            dialog.close();
+            dialog.remove();
+            trigger.focus({ preventScroll: true });
+        };
+        close.addEventListener("click", dismiss);
+        dialog.addEventListener("cancel", (event) => {
+            event.preventDefault();
+            dismiss();
+        });
+        dialog.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") event.stopPropagation();
+        });
+        app.append(dialog);
+        dialog.showModal();
+    }
+
+    function scriptTable(data, index, rows, emptyMessage) {
+        const { variants, writable } = index;
+        const table = node("table", undefined, "grid diff-permissions overview-table overview-scripts");
+        table.setAttribute("aria-label", "各节点 JS 代码块");
+        table.createTHead().insertRow().append(node("th", "流程节点"), node("th", "PC 端"), node("th", "EM 端"));
+        const body = table.createTBody();
+        for (const { scope, blocks, differences, mismatch } of rows) {
+            const tr = body.insertRow();
+            const head = node("th", scope.name || "未命名节点");
+            head.scope = "row";
+            head.append(node("small", scope.versionLabel + " · ID " + scope.id));
+            if (mismatch) head.append(node("strong", "PC 与 EM 不一致"));
+            if (blocks.some((block) => block?.text && !block.error)) addScriptViewer(tr, head, blocks);
+            tr.append(head);
+            blocks.forEach((block, i) => {
+                const td = tr.insertCell();
+                if (differences[i]) td.classList.add("overview-outlier");
+                if (!block || block.error) {
+                    td.textContent = block?.error || "无可用布局";
+                    return;
+                }
+                const meta = node("div", undefined, "overview-script-meta");
+                const platform = scriptPlatformKeys[i];
+                const label = node("span");
+                label.append(node("span", scriptNumberLabel(block.text, variants), block.text ? "overview-script-number" : ""));
+                if (block.text) label.append(" · " + block.text.length + " 字符");
+                if (block.inherited) label.append(" · 继承模板");
+                meta.append(label);
+                const comparisons = node("div", undefined, "overview-script-actions");
+                for (const [same, action] of [[true, "查看相同节点"], [false, "查看不同节点"]]) {
+                    const button = node("button", action, "link");
+                    button.type = "button";
+                    button.dataset.scriptMatch = same ? "same" : "different";
+                    button.setAttribute("aria-haspopup", "dialog");
+                    button.setAttribute("aria-label", scope.name + " · " + scope.versionLabel + " · " + scriptPlatforms[platform] + " · " + action);
+                    button.addEventListener("click", () => openScriptMatches(data, index, scope, platform, same, button));
+                    comparisons.append(button);
+                }
+                td.append(meta, comparisons);
+                if (!block.text) return;
+                const ownTarget = !scriptTargetUnavailable(block, blocks[1 - i]);
+                const quickSync = i === 0 && ownTarget;
+                if (quickSync) {
+                    const button = node("button", "同步到 EM 端 →", "link");
+                    button.type = "button";
+                    button.dataset.syncScript = "pc-to-em";
+                    button.disabled = overviewLocked();
+                    button.addEventListener("click", () => previewScriptSync(data, scope, "0", [{ scope, layoutType: "2" }]));
+                    meta.append(button);
+                }
+                const targets = writable.get(block.formKey);
+                if (targets && targets.total - (targets.byText.get(block.text) || 0) > Number(ownTarget)) {
+                    const button = node("button", "同步到其他节点", "link");
+                    button.type = "button";
+                    button.disabled = overviewLocked();
+                    button.dataset.syncScript = platform;
+                    button.setAttribute("aria-label", scope.name + " " + scriptPlatforms[platform] + " JS 同步到其他节点");
+                    button.addEventListener("click", () => chooseScriptTargets(data, scope, platform));
+                    meta.append(button);
+                } else if (!quickSync) {
+                    meta.append(node("small", "无可同步的目标"));
+                }
+            });
+        }
+        if (!rows.length) {
+            const td = body.insertRow().insertCell();
+            td.colSpan = 3;
+            td.textContent = emptyMessage;
+        }
+        return table;
+    }
+
+    function renderScripts(data, query, changed) {
+        const index = indexScripts(data.nodes);
+        const rows = scriptRows(data.selected);
+        const filtered = rows.filter(({ scope, blocks, differences }) => (!changed || differences.some(Boolean))
+            && (!query || [scope.name, scope.id, scope.versionLabel, ...blocks.map((block) => block?.text)]
+                .some((value) => value?.toLowerCase().includes(query))));
+        overviewFilterClear.hidden = !query && !changed;
+        byId("overview-info").textContent = "显示 " + filtered.length + " / " + rows.length + " 个节点 · "
+            + index.variants.size + " 种 JS 代码 · 相同编号表示代码一致。"
+            + (index.variants.size > scriptNumberLimit ? "前 " + scriptNumberLimit + " 种代码已编号。" : "")
+            + "高亮显示两端不一致、同端少数配置或布局异常。";
+        overviewPager.resetIfChanged(JSON.stringify([requestedNodes, data.selected.map(({ key }) => key), "script", query, changed]));
+        const emptyMessage = changed && !query ? "所选节点的 JS 代码块一致。" : "没有匹配的流程节点。";
+        byId("overview-grid").replaceChildren(scriptTable(data, index, overviewPager.apply(filtered), emptyMessage));
+        overviewPager.render();
+        updateOverviewSyncControls();
+    }
+
     function renderOverview(preserveScroll, previous) {
         if (!overviewData) return;
         const showCells = overviewView === "cells";
@@ -4206,7 +4616,16 @@
         const list = rows[overviewView];
         const query = overviewSearch.value.trim().toLowerCase();
         const changed = overviewChanged.checked;
+        const scripts = overviewView === "script";
+        overviewSearch.placeholder = scripts ? "搜索节点、ID 或 JS 代码" : "搜索字段名、ID 或配置";
+        overviewSearch.setAttribute("aria-label", overviewSearch.placeholder);
         overviewStatus.hidden = overviewView !== "field";
+        overviewFieldViews.hidden = overviewView !== "field";
+        byId("overview-sync-tools").hidden = scripts;
+        if (scripts) {
+            renderScripts(overviewData, query, changed);
+            return;
+        }
         const status = overviewStatus.hidden ? "" : overviewStatus.value;
         const hasFilters = Boolean(query || changed || status);
         const filtered = Array.from(list.values()).filter((row) => (!changed || row.changed)
@@ -4221,7 +4640,6 @@
         const total = overviewPager.total();
         const visible = overviewPager.apply(filtered);
         const fieldView = overviewView === "field";
-        overviewFieldViews.hidden = !fieldView;
         for (const button of overviewFieldViews.querySelectorAll("button")) {
             button.setAttribute("aria-pressed", String(button.dataset.fieldView === overviewFieldView));
         }

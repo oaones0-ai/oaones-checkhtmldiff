@@ -47,7 +47,7 @@ final class E9FieldSync {
                 "nodepassminute", "ismustpass", "tipsinfo", "processoropinion", "condition", "conditioncn", "rulerelationship"));
         PAIR_NODE_COLUMNS.put("layout", Arrays.asList("layoutname", "viewdesc", "flowsignset"));
     }
-    private static final List<String> TYPES = Arrays.asList("field", "formula", "sql");
+    private static final List<String> TYPES = Arrays.asList("field", "formula", "sql", "script");
     private static final Set<String> SCOPE_COLUMNS = new HashSet<>(Arrays.asList("id", "uuid", "nodeid", "formid", "isbill", "workflowid"));
     private static final Pattern CELL = Pattern.compile("(?i)(main|tab_\\d+|detail_\\d+)[.!](?:formula)?([a-z]+\\d+)(?:_\\d+)?");
     private static final Pattern CELL_REFERENCE = Pattern.compile("(?i)\\b(?:main|tab_\\d+|detail_\\d+)[.!](?:formula)?[a-z]+\\d+\\b");
@@ -314,6 +314,7 @@ final class E9FieldSync {
     }
 
     static Map<String, Object> apply(Connection db, int flow, Selection selection, User user) throws SQLException {
+        if ("script".equals(selection.type)) return E9ScriptBlock.sync(db, flow, selection);
         if (selection.targetLayoutType != null) return syncFieldPlatforms(db, flow, selection, user);
         boolean layoutTargets = selection.targets.stream().anyMatch(ref -> ref != null && ref.layoutId != null);
         if ((layoutTargets && (!"formula".equals(selection.type)
@@ -1978,7 +1979,7 @@ final class E9FieldSync {
         throw new SQLException("E9 did not return a layout ID");
     }
 
-    private static void update(Connection db, String table, JsonObject changes, String where, Object... parameters) throws SQLException {
+    static void update(Connection db, String table, JsonObject changes, String where, Object... parameters) throws SQLException {
         if (changes.size() == 0) return;
         E9Database database = E9Database.detect(db);
         List<String> columns = new ArrayList<>();
@@ -2041,7 +2042,7 @@ final class E9FieldSync {
         List<Cell> cells;
     }
 
-    static class NodeRef { String versionId, nodeId, layoutId; }
+    static class NodeRef { String versionId, nodeId, layoutId, layoutType; }
     static final class Cell extends NodeRef {
         String rowId, platform;
         Set<String> rowFields, platforms;
